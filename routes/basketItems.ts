@@ -68,7 +68,7 @@ export function quantityCheckBeforeBasketItemUpdate () {
       const item = await BasketItemModel.findOne({ where: { id: req.params.id } })
       const user = security.authenticatedUsers.from(req)
       challengeUtils.solveIf(challenges.basketManipulateChallenge, () => { return user && req.body.BasketId && user.bid != req.body.BasketId }) // eslint-disable-line eqeqeq
-      if (req.body.quantity) {
+      if (req.body.quantity !== undefined && req.body.quantity !== null) {
         if (item == null) {
           throw new Error('No such item found!')
         }
@@ -85,14 +85,20 @@ export function quantityCheckBeforeBasketItemUpdate () {
 }
 
 async function quantityCheck (req: Request, res: Response, next: NextFunction, id: number, quantity: number) {
+  const parsedQuantity = typeof quantity === 'string' && /^[0-9]+$/.test(quantity) ? Number(quantity) : quantity
+  if (typeof parsedQuantity !== 'number' || !Number.isInteger(parsedQuantity) || parsedQuantity <= 0) {
+    res.status(400).json({ error: res.__('Quantity must be a positive integer.') })
+    return
+  }
+
   const product = await QuantityModel.findOne({ where: { ProductId: id } })
   if (product == null) {
     throw new Error('No such product found!')
   }
 
   // is product limited per user and order, except if user is deluxe?
-  if (!product.limitPerUser || (product.limitPerUser && product.limitPerUser >= quantity) || security.isDeluxe(req)) {
-    if (product.quantity >= quantity) { // enough in stock?
+  if (!product.limitPerUser || (product.limitPerUser && product.limitPerUser >= parsedQuantity) || security.isDeluxe(req)) {
+    if (product.quantity >= parsedQuantity) { // enough in stock?
       next()
     } else {
       res.status(400).json({ error: res.__('We are out of stock! Sorry for the inconvenience.') })
