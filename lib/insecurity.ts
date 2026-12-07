@@ -119,9 +119,18 @@ export const userEmailFrom = ({ headers }: any) => {
   return headers ? headers['x-user-email'] : undefined
 }
 
+const MIN_COUPON_SIGNATURE_LENGTH = 16
+
+const couponSignature = (payload: string, length: number) => hmac('coupon:' + payload).slice(0, length)
+
 export const generateCoupon = (discount: number, date = new Date()) => {
-  const coupon = utils.toMMMYY(date) + '-' + discount
-  return z85.encode(coupon)
+  const payload = utils.toMMMYY(date) + '-' + discount
+  // Z85 requires the input length to be a multiple of 4, so the signature length is adjusted accordingly
+  let signatureLength = MIN_COUPON_SIGNATURE_LENGTH
+  while ((payload.length + 1 + signatureLength) % 4 !== 0) {
+    signatureLength++
+  }
+  return z85.encode(payload + '-' + couponSignature(payload, signatureLength))
 }
 
 export const discountFromCoupon = (coupon?: string) => {
@@ -131,10 +140,25 @@ export const discountFromCoupon = (coupon?: string) => {
   const decoded = z85.decode(coupon)
   if (decoded && (hasValidFormat(decoded.toString()) != null)) {
     const parts = decoded.toString().split('-')
+    if (parts.length !== 3) {
+      return undefined
+    }
     const validity = parts[0]
+    const discountPart = parts[1]
+    const signature = parts[2]
+    if (!/^[0-9]+$/.test(discountPart) || signature.length < MIN_COUPON_SIGNATURE_LENGTH) {
+      return undefined
+    }
+    const expectedSignature = couponSignature(validity + '-' + discountPart, signature.length)
+    if (expectedSignature.length !== signature.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) {
+      return undefined
+    }
     if (utils.toMMMYY(new Date()) === validity) {
-      const discount = parts[1]
-      return parseInt(discount)
+      const discount = parseInt(discountPart)
+      if (!Number.isInteger(discount) || discount <= 0 || discount > 100) {
+        return undefined
+      }
+      return discount
     }
   }
 }
