@@ -24,6 +24,31 @@ import { finished } from 'node:stream'
 
 const register = Prometheus.register
 
+// Fixed allowlist of MIME types used as metric labels to keep label cardinality bounded.
+// Keep in sync with the file types accepted by the upload handlers (e.g. checkFileType in routes/fileUpload.ts).
+const KNOWN_MIME_TYPES: Set<string> = new Set([
+  'application/pdf',
+  'application/xml',
+  'text/xml',
+  'application/zip',
+  'application/x-zip-compressed',
+  'text/yaml',
+  'text/x-yaml',
+  'application/x-yaml',
+  'application/octet-stream',
+  'multipart/x-zip',
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/svg+xml',
+  'image/webp'
+])
+
+function normalizedMimeType (mimeType: string | undefined): string {
+  const normalized = (mimeType ?? '').split(';')[0].trim().toLowerCase()
+  return KNOWN_MIME_TYPES.has(normalized) ? normalized : 'other'
+}
+
 let fileUploadsCountMetric = new Prometheus.Counter({
   name: 'file_uploads_count',
   help: 'Total number of successful file uploads grouped by file type.',
@@ -74,7 +99,8 @@ export function observeFileUploadMetricsMiddleware () {
   return ({ file }: Request, res: Response, next: NextFunction) => {
     finished(res, () => {
       if (file != null) {
-        res.statusCode < 400 ? fileUploadsCountMetric.labels(file.mimetype).inc() : fileUploadErrorsMetric.labels(file.mimetype).inc()
+        const safeType = normalizedMimeType(file.mimetype)
+        res.statusCode < 400 ? fileUploadsCountMetric.labels(safeType).inc() : fileUploadErrorsMetric.labels(safeType).inc()
       }
     })
     next()
