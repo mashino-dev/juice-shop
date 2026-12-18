@@ -5,6 +5,7 @@
 import i18n from 'i18n'
 import cors from 'cors'
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import yaml from 'js-yaml'
 import config from 'config'
 import morgan from 'morgan'
@@ -163,6 +164,19 @@ const collectDurationPromise = (name: string, func: (...args: any) => Promise<an
   }
 }
 
+/* CORS: only explicitly allowlisted origins (comma-separated in CORS_ALLOWED_ORIGINS) may make cross-origin requests; same-origin only by default */
+const corsAllowedOrigins = (process.env.CORS_ALLOWED_ORIGINS ?? '')
+  .split(',')
+  .map((origin: string) => origin.trim())
+  .filter((origin: string) => origin.length > 0)
+const corsOptions = { origin: corsAllowedOrigins.length > 0 ? corsAllowedOrigins : false }
+
+/* Cookie signing secret: must be provided via COOKIE_SECRET, otherwise a strong random secret is generated per start */
+const cookieSecret = process.env.COOKIE_SECRET || crypto.randomBytes(32).toString('hex') // eslint-disable-line @typescript-eslint/prefer-nullish-coalescing
+if (!process.env.COOKIE_SECRET) {
+  logger.warn('COOKIE_SECRET is not set: using a random per-process cookie signing secret. Signed cookies will not survive restarts or work across multiple instances. Set COOKIE_SECRET explicitly in production.')
+}
+
 /* Sets view engine to hbs */
 app.set('view engine', 'hbs')
 
@@ -181,14 +195,15 @@ function configureApp (app: ReturnType<typeof express>, seq: typeof sequelize) {
   /* Compression for all requests */
   app.use(compression())
 
-  /* Bludgeon solution for possible CORS problems: Allow everything! */
-  app.options('*', cors())
-  app.use(cors())
+  /* CORS restricted to an explicit origin allowlist */
+  app.options('*', cors(corsOptions))
+  app.use(cors(corsOptions))
 
   /* Security middleware */
   app.use(helmet.noSniff())
   app.use(helmet.frameguard())
-  // app.use(helmet.xssFilter()); // = no protection from persisted XSS via RESTful API
+  app.use(helmet.xssFilter())
+  app.use(helmet.hsts({ maxAge: 15552000, includeSubDomains: false }))
   app.disable('x-powered-by')
   app.use(featurePolicy({
     features: {
@@ -309,7 +324,7 @@ function configureApp (app: ReturnType<typeof express>, seq: typeof sequelize) {
   }
 
   app.use(express.static(path.resolve('frontend/dist/frontend'), { setHeaders: setStaticFileHeaders }))
-  app.use(cookieParser('kekse'))
+  app.use(cookieParser(cookieSecret))
   // vuln-code-snippet end directoryListingChallenge accessLogDisclosureChallenge
 
   /* Serve vendor dependencies locally instead of from CDN */
